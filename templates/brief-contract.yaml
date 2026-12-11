@@ -1,0 +1,18 @@
+# 写信前的任务单：outreach 每批开写前由 AI 自己从业务档案填好，不用用户填。
+# AI 写不好，多半是因为这次要做什么没说清楚。
+# 有默认值的项（goal、format、language、done_when）没写就用默认值；
+# 只有 product、audience、claims 在档案里找不到时，才停下来问用户。
+
+required:
+  batch_id: ""            # 如 2026-11-B3，记进触达记录，方便按批次复盘
+  product: ""             # 这批推哪个产品：指向 suppliers/ 下的产品卡
+  audience: ""            # 哪个国家 × 哪类客户：引用 profile/icp.md 和 market/ 下的买家需求卡
+  goal: ""                # 默认：拿到正向回复（对方愿意看目录、样品或报价）
+  format: ""              # 默认：邮件，正文 ≤150 词，六句话结构
+  language: ""            # 默认英语；法西意等地小店可用当地语言并在信末加 "Happy to continue in English."；荷兰、北欧用英语
+  claims_allowed: "<数据目录>/profile/claims.md"
+  voice: "<数据目录>/profile/voice.md"
+  buyer_context: ""       # 这批信基于哪些买家痛点、哪些买家原话（来自买家需求卡和客户档案）
+  done_when: ""           # 默认：check_claims 通过 + 独立复查通过
+
+on_missing: "product、audience、claims 缺失才问用户；其余用默认值。不编造事实"
