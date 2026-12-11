@@ -1,5 +1,7 @@
 # 外贸技能包（trade-assistant）
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) ![Python 3.8+](https://img.shields.io/badge/Python-3.8%2B-blue.svg) ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey.svg)
+
 装进 Claude Code、Codex 等支持技能的 AI 工具后，用中文说出要做的事就行：选品、找工厂、找客户、找联系人、调研、写开发信、背调、跟进、老客户维护。判断和写作交给 AI；客户库、去重、查询记账、状态和日期由脚本负责；所有对外的信由你本人读过、改过、亲自发出。
 
 具体怎么用、每个技能会做什么、需要你做什么，见 [使用手册 USAGE.md](USAGE.md)。
@@ -112,3 +114,11 @@ ego lite（让 AI 用你已登录的浏览器查海关统计平台、Trade Map�
 - 很多网站的邮箱是 JS 加载的，脚本读不到时会提示改用浏览器看。
 - 英国进口商名单按"像不像个人名字"过滤个体户，两三个词的品牌名偶尔会被误当成个人（结果里有跳过的数量）。
 - 免费额度、各国规则会变，以官网为准。
+
+## 开源协议
+
+本项目采用 [MIT License](LICENSE)，可自由使用、修改、商用，只需保留版权声明。
+
+## 反馈与贡献
+
+遇到问题或有建议，欢迎在 [GitHub Issues](https://github.com/lindaro169/trade-assistant/issues) 提出。Pull Request 也欢迎。
