@@ -5,10 +5,11 @@
 用法：
   python3 report.py --campaign UK-宠物批发 [--batch 3]        某个活动的某一批（默认当前批）
   python3 report.py --since 2026-11-01                       某天之后入库的全部公司
-  python3 report.py --since 2026-11-01 --html                同时生成可在浏览器打开的 HTML 面板
-输出到数据目录 reports/ 下。HTML 面板带顶部概览卡片和六张可切换的表，双击即可打开。
+  python3 report.py --since 2026-11-01 --html                同时生成可在浏览器打开的 HTML 行动视图
+输出到数据目录 reports/ 下。--html 生成行动视图：按客户聚合成卡片，打开就知道该联系谁，
+可发送优先、支持搜索与筛选，点卡片展开档案和开发信。Excel 仍是六张表，两者都基于同一批数据。
 
-六张表：1 客户汇总  2 评分明细  3 客户档案  4 开发信  5 待核实与排除  6 工具与额度
+Excel 六张表：1 客户汇总  2 评分明细  3 客户档案  4 开发信  5 待核实与排除  6 工具与额度
 """
 from __future__ import annotations
 
@@ -25,6 +26,84 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import db  # noqa: E402
 
 BAD = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+# HTML 行动视图：样式与交互（纯字符串，零依赖）
+PANEL_CSS = r"""
+:root{--bg:#f3f4f6;--card:#fff;--ink:#111827;--muted:#6b7280;--line:#e5e7eb;--accent:#2563eb;--accent-soft:#eff6ff;--green:#059669;--green-soft:#ecfdf5;--amber:#d97706;--amber-soft:#fffbeb;--red:#dc2626;--red-soft:#fef2f2;--gray-soft:#f9fafb}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",Segoe UI,Roboto,sans-serif}
+.head{position:sticky;top:0;z-index:5;background:#fff;border-bottom:1px solid var(--line);box-shadow:0 1px 3px rgba(0,0,0,.04)}
+.inner{max-width:1100px;margin:0 auto;padding:18px 24px 12px}
+h1{margin:0 0 4px;font-size:20px}
+.hint{color:var(--muted);font-size:13px;margin:0 0 14px}
+.stats{display:flex;flex-wrap:wrap;gap:10px}
+.stat{background:var(--gray-soft);border:1px solid var(--line);border-radius:10px;padding:8px 14px;display:flex;align-items:baseline;gap:8px}
+.stat .v{font-size:18px;font-weight:700;color:var(--accent)}
+.stat .k{font-size:12px;color:var(--muted)}
+.tools{display:flex;gap:10px;flex-wrap:wrap;padding-top:12px;margin-top:12px;border-top:1px solid var(--line)}
+input[type=search]{border:1px solid var(--line);border-radius:8px;padding:7px 12px;font-size:13px;width:260px;outline:none}
+input[type=search]:focus{border-color:var(--accent)}
+.filter{border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 14px;font-size:13px;cursor:pointer;color:var(--muted)}
+.filter.on{background:var(--accent);border-color:var(--accent);color:#fff}
+main{max-width:1100px;margin:0 auto;padding:18px 24px 20px}
+.lead{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin-bottom:12px;box-shadow:0 1px 2px rgba(0,0,0,.03)}
+.lead-top{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.lead-name{font-size:16px;font-weight:650}
+.lead-name a{color:var(--ink);text-decoration:none}
+.lead-name a:hover{color:var(--accent)}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{font-size:12px;background:var(--gray-soft);border:1px solid var(--line);border-radius:999px;padding:2px 9px;color:var(--muted)}
+.grade{font-size:12px;font-weight:700;border-radius:6px;padding:2px 8px;background:var(--gray-soft);color:var(--muted)}
+.g-A{background:var(--green-soft);color:var(--green)}
+.g-B{background:var(--accent-soft);color:var(--accent)}
+.g-C{background:var(--amber-soft);color:var(--amber)}
+.action{margin:12px 0;background:var(--accent-soft);border-left:3px solid var(--accent);border-radius:0 8px 8px 0;padding:9px 12px}
+.stage{display:inline-block;font-size:11px;color:var(--accent);font-weight:600;margin-right:8px}
+.action-text{color:#1e3a8a}
+.contact{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13px}
+.contact .who{font-weight:600}
+.contact .role{font-weight:400;color:var(--muted);font-size:12px}
+.contact .mail a{color:var(--accent);text-decoration:none}
+.copy{border:1px solid var(--line);background:#fff;border-radius:6px;padding:1px 8px;font-size:11px;cursor:pointer;color:var(--muted);margin-left:4px}
+.conflict{margin-top:8px;font-size:12px;color:var(--red);background:var(--red-soft);border-radius:6px;padding:5px 9px}
+details.detail{margin-top:12px;border-top:1px dashed var(--line);padding-top:8px}
+details.detail summary{cursor:pointer;color:var(--muted);font-size:12px;list-style:none}
+details.detail summary::-webkit-details-marker{display:none}
+details.detail summary::before{content:"▸ ";}
+details.detail[open] summary::before{content:"▾ ";}
+.dl{display:grid;grid-template-columns:96px 1fr;gap:4px 10px;font-size:12.5px;margin:10px 0 0}
+.dl dt{color:var(--muted)}
+.dl dd{margin:0;white-space:pre-wrap;word-break:break-word}
+.mail-preview{background:var(--gray-soft);border-radius:8px;padding:8px 10px;margin-top:8px;font-size:12.5px;white-space:pre-wrap;word-break:break-word}
+.mail-preview .subj{font-weight:600;margin-bottom:4px}
+.empty{padding:40px;text-align:center;color:var(--muted)}
+.foot{max-width:1100px;margin:0 auto;padding:0 24px 60px}
+.sec{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 18px;margin-top:14px}
+.sec summary{cursor:pointer;font-weight:600;font-size:14px}
+.mini{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:10px}
+.mini th,.mini td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;word-break:break-word;vertical-align:top}
+.mini th{color:var(--muted);font-weight:600}
+"""
+
+PANEL_JS = r"""
+var _f='all';
+function setFilter(f,btn){_f=f;document.querySelectorAll('.filter').forEach(function(b){b.classList.remove('on')});btn.classList.add('on');apply();}
+function apply(){
+  var q=(document.getElementById('q').value||'').trim().toLowerCase(),visible=0;
+  document.querySelectorAll('.lead').forEach(function(el){
+    var okq=!q||el.getAttribute('data-search').indexOf(q)>=0;
+    var okf=_f==='all'||(_f==='sendable'&&el.getAttribute('data-sendable')==='1');
+    var show=okq&&okf;el.style.display=show?'':'none';if(show)visible++;
+  });
+  document.getElementById('empty').style.display=visible?'none':'block';
+}
+function copyMail(btn){
+  var ta=document.createElement('textarea');ta.value=btn.getAttribute('data-v')||'';
+  document.body.appendChild(ta);ta.select();
+  try{document.execCommand('copy');var o=btn.textContent;btn.textContent='已复制';setTimeout(function(){btn.textContent=o},1200);}catch(e){}
+  document.body.removeChild(ta);
+}
+"""
 
 
 def cell_xml(ref, v, style):
@@ -90,43 +169,151 @@ def write_xlsx(path: Path, sheets):
 
 
 def write_html(path: Path, sheets, label: str, overview: dict):
-    """把同样的六张表渲染成一个自包含的 HTML 面板，双击即可在浏览器打开，零外部依赖。"""
+    """行动视图：按客户聚合成卡片，打开就知道联系谁。自包含、零外部依赖、双击即开。"""
     def t(v):
         return escape(BAD.sub("", str(v))) if v is not None and v != "" else ""
 
-    def table(headers, data):
-        head = "<tr>" + "".join(f"<th>{t(h)}</th>" for h in headers) + "</tr>"
-        body = "".join("<tr>" + "".join(f"<td>{t(v)}</td>" for v in row) + "</tr>" for row in data)
-        return f"<table>{head}<tbody>{body}</tbody></table>"
+    # sheets: 0客户汇总 1评分明细 2客户档案 3开发信 4待核实/排除 5工具与额度
+    hdr0, rows0 = sheets[0][1], sheets[0][2]
+    idx = {h: i for i, h in enumerate(hdr0)}
 
-    tabs = "".join(
-        f'<button class="tab{" active" if i == 0 else ""}" onclick="show({i})">{t(s[0])} <span class="n">{len(s[2])}</span></button>'
-        for i, s in enumerate(sheets))
-    panels = "".join(
-        f'<div class="panel{" show" if i == 0 else ""}" id="p{i}">{table(s[1], s[2])}</div>'
-        for i, s in enumerate(sheets))
-    cards = "".join(f'<div class="card"><div class="v">{t(v)}</div><div class="k">{t(k)}</div></div>'
-                    for k, v in overview.items())
+    def col(row, key):
+        i = idx.get(key)
+        return row[i] if i is not None and i < len(row) else ""
+
+    def indexed(sheet_i):
+        h, rows = sheets[sheet_i][1], sheets[sheet_i][2]
+        j = {name: i for i, name in enumerate(h)}
+        return h, rows, j
+
+    h2, r2, j2 = indexed(1)  # 评分明细
+    h3, r3, j3 = indexed(2)  # 客户档案
+    h4, r4, j4 = indexed(3)  # 开发信
+
+    def find(rows, jmap, header, name):
+        i = jmap.get(header)
+        return rows[jmap[name]] if i is not None and name in jmap else None
+
+    def by_company(rows, jmap):
+        """开发信按公司名分组（一家可能多封）。"""
+        i = jmap.get("公司")
+        out = {}
+        if i is None:
+            return out
+        for row in rows:
+            out.setdefault(row[i], []).append(row)
+        return out
+
+    letters = by_company(r4, j4)
+
+    # 优先级排序：可发送在前，其次触达优先分高的在前
+    def sendable(row):
+        return col(row, "能否发送") == "可用"
+
+    def reach(row):
+        v = col(row, "触达优先分")
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return -1.0
+
+    ordered = sorted(rows0, key=lambda r: (not sendable(r), -reach(r)))
+
+    cards = []
+    for row in ordered:
+        name = col(row, "公司")
+        website = col(row, "官网")
+        country = col(row, "国家")
+        ctype = col(row, "类型")
+        grade = col(row, "等级")
+        fit = col(row, "匹配分")
+        stage = col(row, "状态")
+        cname = col(row, "联系人")
+        title = col(row, "职位")
+        email = col(row, "邮箱")
+        verify = col(row, "验证结果")
+        nextstep = col(row, "下一步")
+        conflict = col(row, "渠道冲突")
+        can = sendable(row)
+
+        # 可展开详情：档案要点 + 开发信
+        detail = []
+        prof = find(r3, j3, "公司", name)
+        if prof:
+            keymap = {"摘要": "摘要", "现在从哪进货": "现在从哪进货", "痛点": "痛点",
+                      "与我们的匹配": "与我们的匹配", "切入角度": "切入角度", "待确认的问题": "待确认的问题"}
+            kv = []
+            for label, key in keymap.items():
+                i = j3.get(key)
+                val = prof[i] if i is not None and i < len(prof) else None
+                if val not in (None, ""):
+                    kv.append(f"<dt>{t(label)}</dt><dd>{t(val)}</dd>")
+            if kv:
+                detail.append(f'<dl class="dl">{"".join(kv)}</dl>')
+        for letter in letters.get(name, []):
+            subj_i = j4.get("主题")
+            body_i = j4.get("正文")
+            subj = letter[subj_i] if subj_i is not None and subj_i < len(letter) else ""
+            body = letter[body_i] if body_i is not None and body_i < len(letter) else ""
+            detail.append(f'<div class="mail-preview"><div class="subj">主题：{t(subj) or "（无）"}</div>{t(body)}</div>')
+        detail_html = (f'<details class="detail"><summary>展开档案与开发信</summary>{"".join(detail)}</details>'
+                       if detail else "")
+
+        chips = []
+        if country:
+            chips.append(f'<span class="chip">{t(country)}</span>')
+        if ctype:
+            chips.append(f'<span class="chip">{t(ctype)}</span>')
+        if fit not in (None, ""):
+            chips.append(f'<span class="chip">匹配 {t(fit)}</span>')
+        chips_html = f'<div class="chips">{"".join(chips)}</div>' if chips else ""
+
+        who = t(cname) or "未找到联系人"
+        if title:
+            who += f' <span class="role">· {t(title)}</span>'
+        if email:
+            mail = f'<a href="mailto:{t(email)}">{t(email)}</a><button class="copy" data-v="{t(email)}" onclick="copyMail(this)">复制</button>'
+        else:
+            mail = '<span class="role">无可用邮箱</span>'
+        conflict_html = f'<div class="conflict">渠道冲突：{t(conflict)}</div>' if conflict else ""
+        search_blob = t(" ".join(str(x or "") for x in (name, cname, email, country, ctype, nextstep))).lower()
+
+        cards.append(f'''<article class="lead" data-sendable="{'1' if can else '0'}" data-search="{search_blob}">
+<div class="lead-top"><div class="lead-name"><a href="{t(website)}" target="_blank" rel="noopener">{t(name)}</a> <span class="grade g-{t(grade)}">{t(grade)}</span></div>{chips_html}</div>
+<div class="action"><span class="stage">{t(stage) or '待处理'}</span>{t(nextstep) or '待定下一步'}</div>
+<div class="contact"><span class="who">{who}</span><span class="mail">{mail}</span><span class="chip">{t(verify) or '未验证'}</span></div>
+{conflict_html}{detail_html}</article>''')
+
+    cards_html = "".join(cards) if cards else '<div class="empty">这个范围里没有客户</div>'
+    stats_html = "".join(f'<div class="stat"><span class="v">{t(v)}</span><span class="k">{t(k)}</span></div>'
+                         for k, v in overview.items())
+
+    # 折叠区：待核实/排除、工具与额度（用通用表格渲染）
+    def plain_table(sheet_i):
+        h, rows = sheets[sheet_i][1], sheets[sheet_i][2]
+        head = "<tr>" + "".join(f"<th>{t(x)}</th>" for x in h) + "</tr>"
+        body = "".join("<tr>" + "".join(f"<td>{t(v)}</td>" for v in row) + "</tr>" for row in rows)
+        return head, body or f'<tr><td colspan="{len(h)}">无</td></tr>'
+
+    h5, b5 = plain_table(4)
+    h6, b6 = plain_table(5)
     html = f'''<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{t(label)} · 外贸报告</title>
-<style>
-*{{box-sizing:border-box}}body{{margin:0;font:14px/1.5 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#f5f6f8;color:#1f2430}}
-header{{background:#fff;border-bottom:1px solid #e5e7eb;padding:18px 24px}}h1{{margin:0 0 12px;font-size:19px}}
-.cards{{display:flex;flex-wrap:wrap;gap:10px}}.card{{background:#f0f3f8;border-radius:8px;padding:10px 16px;min-width:96px}}
-.card .v{{font-size:20px;font-weight:700;color:#2563eb}}.card .k{{font-size:12px;color:#667}}
-nav{{display:flex;gap:4px;flex-wrap:wrap;padding:12px 24px 0}}
-.tab{{border:0;background:none;padding:9px 14px;cursor:pointer;font-size:14px;color:#667;border-bottom:2px solid transparent}}
-.tab.active{{color:#2563eb;border-bottom-color:#2563eb;font-weight:600}}.tab .n{{font-size:11px;color:#99a;background:#eef1f6;border-radius:9px;padding:1px 6px;margin-left:3px}}
-.panel{{display:none;padding:16px 24px 40px}}.panel.show{{display:block}}
-table{{border-collapse:collapse;width:100%;background:#fff;font-size:13px;box-shadow:0 1px 3px #0000000d}}
-th,td{{border:1px solid #e5e7eb;padding:7px 9px;text-align:left;vertical-align:top;white-space:pre-wrap;word-break:break-word;max-width:420px}}
-th{{background:#f0f3f8;position:sticky;top:0;font-weight:600}}tr:nth-child(even) td{{background:#fafbfc}}
-</style></head><body>
-<header><h1>{t(label)}</h1><div class="cards">{cards}</div></header>
-<nav>{tabs}</nav>{panels}
-<script>function show(i){{document.querySelectorAll('.panel').forEach((p,j)=>p.classList.toggle('show',j===i));document.querySelectorAll('.tab').forEach((b,j)=>b.classList.toggle('active',j===i));window.scrollTo(0,0)}}</script>
-</body></html>'''
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{t(label)} · 行动视图</title>
+<style>{PANEL_CSS}</style></head><body>
+<div class="head"><div class="inner">
+<h1>{t(label)} · 行动视图</h1>
+<p class="hint">按优先级从上到下联系，绿色「可发送」的可以直接发信。点卡片展开档案与开发信。</p>
+<div class="stats">{stats_html}</div>
+<div class="tools"><input type="search" id="q" placeholder="搜索公司 / 联系人 / 邮箱 / 国家" oninput="apply()">
+<button class="filter on" onclick="setFilter('all',this)">全部</button>
+<button class="filter" onclick="setFilter('sendable',this)">只看可发送</button></div>
+</div></div>
+<main>{cards_html}<div class="empty" id="empty" style="display:none">没有匹配的客户</div></main>
+<div class="foot">
+<details class="sec"><summary>待核实与排除（{len(sheets[4][2])}）</summary><table class="mini">{h5}{b5}</table></details>
+<details class="sec"><summary>工具与额度</summary><table class="mini">{h6}{b6}</table></details>
+</div>
+<script>{PANEL_JS}</script></body></html>'''
     path.write_text(html, encoding="utf-8")
 
 
