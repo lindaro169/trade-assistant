@@ -6,10 +6,12 @@
   python3 report.py --campaign UK-宠物批发 [--batch 3]        某个活动的某一批（默认当前批）
   python3 report.py --since 2026-11-01                       某天之后入库的全部公司
   python3 report.py --since 2026-11-01 --html                同时生成可在浏览器打开的 HTML 行动视图
+  python3 report.py --today                                  生成今日队列视图（读 trade-data 真实行动状态）
   python3 report.py --demo                                   用内置样例数据出示例行动视图（不读真实库，供预览/截图）
 输出到数据目录 reports/ 下（--demo 输出到当前目录的行动视图-示例.html）。
---html 生成行动视图：按客户聚合成卡片，打开就知道该联系谁，可发送优先、支持搜索与筛选，
-点卡片展开档案和开发信。Excel 仍是六张表，两者都基于同一批数据。
+--today 生成今日队列：复用 db.today_queue() 的九大分区+漏斗+额度+交易提醒，打开就知道今天做什么，与 db.py today 数据一致。
+--html 生成客户行动视图：按客户聚合成卡片，可发送优先、支持搜索筛选，点开看档案和开发信。
+--demo 无数据时预览用。Excel 六张表与所有视图都基于同一批库数据。
 
 Excel 六张表：1 客户汇总  2 评分明细  3 客户档案  4 开发信  5 待核实与排除  6 工具与额度
 """
@@ -105,6 +107,36 @@ function copyMail(btn){
   try{document.execCommand('copy');var o=btn.textContent;btn.textContent='已复制';setTimeout(function(){btn.textContent=o},1200);}catch(e){}
   document.body.removeChild(ta);
 }
+"""
+
+TODAY_CSS = r"""
+.funnel{display:flex;flex-wrap:wrap;gap:0;align-items:stretch;margin:14px 0}
+.fstep{background:var(--accent-soft);border:1px solid #dbeafe;padding:10px 16px;display:flex;flex-direction:column;min-width:96px}
+.fstep:first-child{border-radius:10px 0 0 10px}.fstep:last-child{border-radius:0 10px 10px 0}
+.fstep .n{font-size:20px;font-weight:700;color:var(--accent)}.fstep .l{font-size:11px;color:var(--muted)}
+.farrow{display:flex;align-items:center;padding:0 6px;color:#9ca3af;font-size:18px}
+.alert{background:var(--amber-soft);border:1px solid #fde68a;border-radius:8px;padding:9px 13px;margin:8px 0;font-size:13px;color:#92400e}
+.alert.red{background:var(--red-soft);border-color:#fecaca;color:var(--red)}
+.alert.info{background:var(--accent-soft);border-color:#dbeafe;color:#1e3a8a}
+.budget{background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:12px 0;font-size:13px;color:var(--muted)}
+.budget b{color:var(--ink)}
+.sec2{margin:0 0 16px}
+.sec2>h2{font-size:15px;margin:0 0 8px;display:flex;align-items:center;gap:8px}
+.sec2>h2 .cnt{font-size:12px;font-weight:600;color:#fff;background:var(--accent);border-radius:999px;padding:1px 9px}
+.sec2>h2 .cnt.zero{background:#cbd5e1}
+.row{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:8px}
+.row .rt{font-weight:650;font-size:14px}
+.row .rt a{color:var(--ink);text-decoration:none}.row .rt a:hover{color:var(--accent)}
+.row .rsug{color:#1e3a8a;font-size:13px;margin-top:6px;background:var(--accent-soft);border-radius:6px;padding:6px 9px}
+.row .rmeta{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px}
+.row .rmeta .chip{font-size:11px}
+.tag{font-size:11px;border-radius:5px;padding:2px 7px;font-weight:600}
+.tag.due{background:var(--red-soft);color:var(--red)}
+.tag.signal{background:var(--amber-soft);color:var(--amber)}
+.tag.reply{background:var(--green-soft);color:var(--green)}
+.due-date{font-size:12px;color:var(--red);font-weight:600}
+.nav-toc{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 4px}
+.nav-toc a{font-size:12px;text-decoration:none;color:var(--accent);background:var(--accent-soft);border-radius:999px;padding:4px 11px}
 """
 
 
@@ -319,6 +351,90 @@ def write_html(path: Path, sheets, label: str, overview: dict):
     path.write_text(html, encoding="utf-8")
 
 
+def write_today_html(path: Path, d: dict, label: str = ""):
+    """把 db.today_queue() 的结果渲染成'今日队列'行动视图。自包含、零依赖。"""
+    def t(v):
+        return escape(BAD.sub("", str(v))) if v is not None and v != "" else ""
+
+    f = d.get("funnel") or {}
+    funnel_steps = [("目标客户", "targets"), ("有邮箱", "with_email"), ("已联系", "contacted"),
+                    ("已回复", "replied"), ("成交", "won")]
+    steps = []
+    for i, (lbl, key) in enumerate(funnel_steps):
+        steps.append(f'<div class="fstep"><span class="n">{t(f.get(key, 0))}</span><span class="l">{lbl}</span></div>')
+        if i < len(funnel_steps) - 1:
+            steps.append('<div class="farrow">›</div>')
+    funnel_html = '<div class="funnel">' + "".join(steps) + "</div>"
+
+    budget = d.get("budget") or {}
+    budget_html = ('<div class="budget">今日发信额度：上限 <b>' + t(budget.get("limit", "—")) +
+                   '</b> 封｜今天已发 <b>' + t(budget.get("sent_today", 0)) +
+                   '</b>｜到期跟进 <b>' + t(budget.get("due_followups", 0)) +
+                   '</b>｜待发草稿 <b>' + t(budget.get("drafts_waiting", 0)) +
+                   '</b>｜还能写新首封 <b>' + t(budget.get("new_first_slots", 0)) + "</b></div>")
+
+    alerts = []
+    for x in d.get("trade_alerts") or []:
+        alerts.append(f'<div class="alert red">{t(x)}</div>')
+    for x in d.get("claims_alert") or []:
+        alerts.append(f'<div class="alert">{t(x)}</div>')
+    for x in d.get("quota_low") or []:
+        alerts.append(f'<div class="alert">额度偏低：{t(x)}</div>')
+    if d.get("warning"):
+        alerts.append(f'<div class="alert">{t(d["warning"])}</div>')
+    if budget.get("note"):
+        alerts.append(f'<div class="alert info">{t(budget["note"])}</div>')
+    alerts_html = "".join(alerts)
+
+    # 九大分区
+    titles = [("signals", "监控新信号", "signal"), ("replies", "新回复 · 24 小时内处理", "reply"),
+              ("due", "今天到期的跟进", "due"), ("stale", "停留太久的客户", ""),
+              ("drafts", "待核对和发送的草稿", ""), ("to_write", "可以写首封", ""),
+              ("to_research", "待调研", ""), ("need_contacts", "待找联系人", ""), ("unjudged", "导入后待判断", "")]
+    sections = d.get("sections") or {}
+    toc, blocks = [], []
+    for key, title, tagcls in titles:
+        items = sections.get(key) or []
+        toc.append(f'<a href="#{key}">{t(title)} {len(items)}</a>')
+        rows_html = []
+        for r in items:
+            name = t(r.get("name") or r.get("title") or r.get("subject") or r.get("domain") or "（无标题）")
+            domain = t(r.get("domain") or "")
+            suggest = t(r.get("suggest") or r.get("detail") or "")
+            due_date = t(r.get("next_action_date") or "")
+            grade = t(r.get("grade") or "")
+            tags = []
+            if tagcls:
+                tags.append(f'<span class="tag {tagcls}">{t({"signal":"新信号","reply":"新回复","due":"到期"}.get(tagcls, tagcls))}</span>')
+            if grade:
+                tags.append(f'<span class="chip">{grade}</span>')
+            if due_date:
+                tags.append(f'<span class="due-date">跟进 {due_date}</span>')
+            tags_html = f'<div class="rmeta">{"".join(tags)}</div>' if tags else ""
+            suggest_html = f'<div class="rsug">{suggest}</div>' if suggest else ""
+            link = (f'<a href="https://{domain}" target="_blank" rel="noopener">{name}</a>'
+                    if domain and domain.startswith(("http", "www")) else name)
+            if domain and not domain.startswith("http"):
+                link = f'<a href="https://{domain}" target="_blank" rel="noopener">{name}</a>'
+            rows_html.append(f'<div class="row"><div class="rt">{link}</div>{suggest_html}{tags_html}</div>')
+        cnt_cls = "" if items else " zero"
+        body = "".join(rows_html) if rows_html else '<div class="row" style="color:var(--muted)">暂无</div>'
+        blocks.append(f'<section class="sec2" id="{key}"><h2>{t(title)} <span class="cnt{cnt_cls}">{len(items)}</span></h2>{body}</section>')
+
+    toc_html = '<div class="nav-toc">' + "".join(toc) + "</div>"
+    html = f'''<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{t(d.get("date", ""))} · 今日队列</title>
+<style>{PANEL_CSS}{TODAY_CSS}</style></head><body>
+<div class="head"><div class="inner">
+<h1>今日队列 · {t(d.get("date", ""))}</h1>
+<p class="hint">按"今天该做什么"从上到下处理。这是你 trade-data 里真实的行动状态，不是静态客户列表。</p>
+{funnel_html}{budget_html}{alerts_html}{toc_html}
+</div></div>
+<main>{"".join(blocks)}</main>
+</body></html>'''
+    path.write_text(html, encoding="utf-8")
+
+
 def demo_payload():
     """内置样例数据，用于 --demo 预览行动视图。不读写任何真实客户库。"""
     s1_h = ["公司", "官网", "国家", "类型", "等级", "匹配分", "触达优先分", "状态", "联系人", "职位",
@@ -378,7 +494,19 @@ def main():
     ap.add_argument("--out")
     ap.add_argument("--html", action="store_true", help="同时生成可在浏览器打开的 HTML 面板")
     ap.add_argument("--demo", action="store_true", help="用内置样例数据生成示例行动视图（不读真实客户库，供预览/截图）")
+    ap.add_argument("--today", action="store_true", help="生成今日队列行动视图（读取 trade-data 的真实行动状态）")
+    ap.add_argument("--limit", type=int, default=20, help="今日队列每节最多显示几条（默认 20）")
     a = ap.parse_args()
+
+    if a.today:
+        c = db.connect()
+        d = db.today_queue(c, None, a.limit)
+        path = Path(a.out).expanduser() if a.out else db.data_dir() / "reports" / f"今日队列-{d['date']}.html"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_today_html(path, d)
+        db.out({"ok": True, "today": True, "html": str(path),
+                "sections": {k: len(v) for k, v in (d.get("sections") or {}).items()}})
+        return
 
     if a.demo:
         sheets, overview = demo_payload()
