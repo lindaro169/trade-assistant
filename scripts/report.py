@@ -5,7 +5,8 @@
 用法：
   python3 report.py --campaign UK-宠物批发 [--batch 3]        某个活动的某一批（默认当前批）
   python3 report.py --since 2026-11-01                       某天之后入库的全部公司
-输出到数据目录 reports/ 下。
+  python3 report.py --since 2026-11-01 --html                同时生成可在浏览器打开的 HTML 面板
+输出到数据目录 reports/ 下。HTML 面板带顶部概览卡片和六张可切换的表，双击即可打开。
 
 六张表：1 客户汇总  2 评分明细  3 客户档案  4 开发信  5 待核实与排除  6 工具与额度
 """
@@ -88,12 +89,54 @@ def write_xlsx(path: Path, sheets):
                    '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>')
 
 
+def write_html(path: Path, sheets, label: str, overview: dict):
+    """把同样的六张表渲染成一个自包含的 HTML 面板，双击即可在浏览器打开，零外部依赖。"""
+    def t(v):
+        return escape(BAD.sub("", str(v))) if v is not None and v != "" else ""
+
+    def table(headers, data):
+        head = "<tr>" + "".join(f"<th>{t(h)}</th>" for h in headers) + "</tr>"
+        body = "".join("<tr>" + "".join(f"<td>{t(v)}</td>" for v in row) + "</tr>" for row in data)
+        return f"<table>{head}<tbody>{body}</tbody></table>"
+
+    tabs = "".join(
+        f'<button class="tab{" active" if i == 0 else ""}" onclick="show({i})">{t(s[0])} <span class="n">{len(s[2])}</span></button>'
+        for i, s in enumerate(sheets))
+    panels = "".join(
+        f'<div class="panel{" show" if i == 0 else ""}" id="p{i}">{table(s[1], s[2])}</div>'
+        for i, s in enumerate(sheets))
+    cards = "".join(f'<div class="card"><div class="v">{t(v)}</div><div class="k">{t(k)}</div></div>'
+                    for k, v in overview.items())
+    html = f'''<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{t(label)} · 外贸报告</title>
+<style>
+*{{box-sizing:border-box}}body{{margin:0;font:14px/1.5 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#f5f6f8;color:#1f2430}}
+header{{background:#fff;border-bottom:1px solid #e5e7eb;padding:18px 24px}}h1{{margin:0 0 12px;font-size:19px}}
+.cards{{display:flex;flex-wrap:wrap;gap:10px}}.card{{background:#f0f3f8;border-radius:8px;padding:10px 16px;min-width:96px}}
+.card .v{{font-size:20px;font-weight:700;color:#2563eb}}.card .k{{font-size:12px;color:#667}}
+nav{{display:flex;gap:4px;flex-wrap:wrap;padding:12px 24px 0}}
+.tab{{border:0;background:none;padding:9px 14px;cursor:pointer;font-size:14px;color:#667;border-bottom:2px solid transparent}}
+.tab.active{{color:#2563eb;border-bottom-color:#2563eb;font-weight:600}}.tab .n{{font-size:11px;color:#99a;background:#eef1f6;border-radius:9px;padding:1px 6px;margin-left:3px}}
+.panel{{display:none;padding:16px 24px 40px}}.panel.show{{display:block}}
+table{{border-collapse:collapse;width:100%;background:#fff;font-size:13px;box-shadow:0 1px 3px #0000000d}}
+th,td{{border:1px solid #e5e7eb;padding:7px 9px;text-align:left;vertical-align:top;white-space:pre-wrap;word-break:break-word;max-width:420px}}
+th{{background:#f0f3f8;position:sticky;top:0;font-weight:600}}tr:nth-child(even) td{{background:#fafbfc}}
+</style></head><body>
+<header><h1>{t(label)}</h1><div class="cards">{cards}</div></header>
+<nav>{tabs}</nav>{panels}
+<script>function show(i){{document.querySelectorAll('.panel').forEach((p,j)=>p.classList.toggle('show',j===i));document.querySelectorAll('.tab').forEach((b,j)=>b.classList.toggle('active',j===i));window.scrollTo(0,0)}}</script>
+</body></html>'''
+    path.write_text(html, encoding="utf-8")
+
+
 def main():
     ap = argparse.ArgumentParser(description="每批生成 Excel 报告")
     ap.add_argument("--campaign")
     ap.add_argument("--batch", type=int)
     ap.add_argument("--since")
     ap.add_argument("--out")
+    ap.add_argument("--html", action="store_true", help="同时生成可在浏览器打开的 HTML 面板")
     a = ap.parse_args()
     c = db.connect()
     where, vals, label = ["co.relation='prospect'"], [], ""
@@ -189,7 +232,28 @@ def main():
     name = re.sub(r"[^\w\-一-鿿]+", "_", label)
     path = Path(a.out).expanduser() if a.out else db.data_dir() / "reports" / f"{name}-{dt.date.today()}.xlsx"
     write_xlsx(path, sheets)
-    db.out({"ok": True, "file": str(path), "scope": label, "rows": {s[0]: len(s[2]) for s in sheets}})
+    result = {"ok": True, "file": str(path), "scope": label, "rows": {s[0]: len(s[2]) for s in sheets}}
+    if a.html:
+        # 概览卡片：让用户一眼看到这批的关键数字
+        stages = {}
+        usable = 0
+        for co in comps:
+            if co["verdict"] == "no":
+                continue
+            stages[co["stage"]] = stages.get(co["stage"], 0) + 1
+            if any(db.email_usable(ct) for ct in contacts.get(co["id"], [])):
+                usable += 1
+        overview = {
+            "公司总数": len(comps),
+            "可联系": usable,
+            "有邮箱": sum(1 for co in comps if any(db.email_usable(ct) for ct in contacts.get(co["id"], []))),
+            "开发信": len(s4),
+            "排除/待核实": len(s5),
+        }
+        html_path = path.with_suffix(".html")
+        write_html(html_path, sheets, label, overview)
+        result["html"] = str(html_path)
+    db.out(result)
 
 
 if __name__ == "__main__":
