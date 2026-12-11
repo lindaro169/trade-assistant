@@ -67,6 +67,14 @@ trade-assistant/       ← 最外层就是总入口技能本身
   ```
 - **对外分发打包**：运行 `./pack.sh v1.1` 自动打包干净的 ZIP（剔除私人数据与系统缓存）。
 
+### 先看效果（不用先录数据）
+
+```
+python3 scripts/report.py --demo
+```
+
+用内置样例数据生成一份 `行动视图-示例.html`，双击就能在浏览器打开看清整套界面长什么样——不读、不写你的真实客户库，纯预览。等你自己跑出真实客户后，再用 `--since` 或 `--campaign` 生成你自己的工作视图。
+
 ## 数据放在哪（4 级自动寻址 + 多业务隔离 + 自动备份）
 
 按优先级自动定位：`TRADE_DATA_DIR` 环境变量 → `~/.trade-assistant.json` 配置（用 `db.py config --data-dir <路径>` 免配环境变量设置）→ 同级便携目录 `trade-data` → 默认 `~/trade-data`。和技能分开放，更新技能不会覆盖客户库；每天跑 `db.py today` 时自动往 `backups/` 备份（保留 14 天）；多品牌/产品线用 `db.py workspace-add --name 品牌名 --use` 完全隔离。

@@ -6,8 +6,10 @@
   python3 report.py --campaign UK-宠物批发 [--batch 3]        某个活动的某一批（默认当前批）
   python3 report.py --since 2026-11-01                       某天之后入库的全部公司
   python3 report.py --since 2026-11-01 --html                同时生成可在浏览器打开的 HTML 行动视图
-输出到数据目录 reports/ 下。--html 生成行动视图：按客户聚合成卡片，打开就知道该联系谁，
-可发送优先、支持搜索与筛选，点卡片展开档案和开发信。Excel 仍是六张表，两者都基于同一批数据。
+  python3 report.py --demo                                   用内置样例数据出示例行动视图（不读真实库，供预览/截图）
+输出到数据目录 reports/ 下（--demo 输出到当前目录的行动视图-示例.html）。
+--html 生成行动视图：按客户聚合成卡片，打开就知道该联系谁，可发送优先、支持搜索与筛选，
+点卡片展开档案和开发信。Excel 仍是六张表，两者都基于同一批数据。
 
 Excel 六张表：1 客户汇总  2 评分明细  3 客户档案  4 开发信  5 待核实与排除  6 工具与额度
 """
@@ -317,6 +319,57 @@ def write_html(path: Path, sheets, label: str, overview: dict):
     path.write_text(html, encoding="utf-8")
 
 
+def demo_payload():
+    """内置样例数据，用于 --demo 预览行动视图。不读写任何真实客户库。"""
+    s1_h = ["公司", "官网", "国家", "类型", "等级", "匹配分", "触达优先分", "状态", "联系人", "职位",
+            "角色匹配", "邮箱", "邮箱来源", "验证结果", "能否发送", "下一步", "渠道冲突"]
+    s1 = [
+        ["Pet World UK Ltd", "https://petworlduk.com", "UK", "批发商", "A", 88, 88, "新客户",
+         "Sarah Mitchell", "Purchasing Manager", "决策人", "sarah@petworlduk.com", "公开页面", "已验证", "可用",
+         "发首封开发信", ""],
+        ["Dog Supplies Deutschland GmbH", "https://dogsuppliesde.com", "DE", "进口商", "B", 76, 76, "新客户",
+         "Thomas Weber", "Head of Sourcing", "决策人", "thomas@dogsuppliesde.com", "工具查询", "未验证", "可用",
+         "发首封开发信", ""],
+        ["Equestrian France SARL", "https://equestrianfr.com", "FR", "零售连锁", "C", 54, 54, "待核实",
+         "", "", "", "", "", "未验证", "不可用", "核实品类与定位", ""],
+    ]
+    s2_h = ["公司", "判断", "判断理由", "产品匹配", "能力匹配", "可联系性", "触发信号", "匹配分", "触达优先分",
+            "等级", "加分理由", "证据网址", "来自哪个 Pass"]
+    s3_h = ["公司", "深度", "摘要", "现在从哪进货", "痛点", "与我们的匹配", "切入角度", "待确认的问题",
+            "已证实（带来源）", "推断（带依据）"]
+    s3 = [
+        ["Pet World UK Ltd", "deep", "英国领先宠物用品批发商，覆盖 2000+ 零售点", "本地批发商",
+         "现有供应商交期长、旺季缺货", "汽车香片与马鞍垫品类互补，可补其空白线", "旺季备货前切入",
+         "是否接受贴牌？最小起订量多少？", "", ""],
+    ]
+    s4_h = ["公司", "收件邮箱", "类型", "主题", "正文", "切入角度", "证据", "发送前检查", "状态", "发出时间"]
+    s4 = [
+        ["Pet World UK Ltd", "sarah@petworlduk.com", "首封", "Saddle pads & car air fresheners for Pet World",
+         "Hi Sarah,\n\nWe manufacture pet car accessories and horse saddle pads, and would love to supply Pet World.\n\nBest regards",
+         "产品线匹配", "官网产品页", "已通过", "草稿", ""],
+    ]
+    s5_h = ["公司", "官网", "类别", "原因", "证据网址"]
+    s5 = [
+        ["Equestrian France SARL", "https://equestrianfr.com", "待核实", "品类与定位需进一步确认，暂无法判断是否匹配",
+         "https://equestrianfr.com"],
+    ]
+    s6_h = ["工具", "用途", "调用次数", "命中", "用掉的额度 / 说明"]
+    s6 = [
+        ["Hunter.io", "找邮箱", 12, 8, "示例数据"],
+        ["Google Maps", "找客户", 5, 3, "示例数据"],
+    ]
+    sheets = [
+        ("1-客户汇总", s1_h, s1, []),
+        ("2-评分明细", s2_h, [], []),
+        ("3-客户档案", s3_h, s3, []),
+        ("4-开发信", s4_h, s4, []),
+        ("5-待核实与排除", s5_h, s5, []),
+        ("6-工具与额度", s6_h, s6, []),
+    ]
+    overview = {"公司总数": 3, "可联系": 2, "有邮箱": 2, "开发信": 1, "排除/待核实": 1}
+    return sheets, overview
+
+
 def main():
     ap = argparse.ArgumentParser(description="每批生成 Excel 报告")
     ap.add_argument("--campaign")
@@ -324,7 +377,18 @@ def main():
     ap.add_argument("--since")
     ap.add_argument("--out")
     ap.add_argument("--html", action="store_true", help="同时生成可在浏览器打开的 HTML 面板")
+    ap.add_argument("--demo", action="store_true", help="用内置样例数据生成示例行动视图（不读真实客户库，供预览/截图）")
     a = ap.parse_args()
+
+    if a.demo:
+        sheets, overview = demo_payload()
+        path = Path(a.out).expanduser() if a.out else Path.cwd() / "行动视图-示例.html"
+        if path.suffix != ".html":
+            path = path.with_suffix(".html")
+        write_html(path, sheets, "示例数据 · 行动视图", overview)
+        db.out({"ok": True, "demo": True, "html": str(path)})
+        return
+
     c = db.connect()
     where, vals, label = ["co.relation='prospect'"], [], ""
     if a.campaign:
