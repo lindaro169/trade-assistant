@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) ![Python 3.8+](https://img.shields.io/badge/Python-3.8%2B-blue.svg) ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey.svg)
 
-装进 Claude Code、Codex 等支持技能的 AI 工具后，用中文说出要做的事就行：选品、找工厂、找客户、找联系人、调研、写开发信、背调、跟进、老客户维护。判断和写作交给 AI；客户库、去重、查询记账、状态和日期由脚本负责；所有对外的信由你本人读过、改过、亲自发出。
+这是一个外贸 AI Agent 助手，跑通从选品到成交的全流程。装进 Claude Code、Codex 等支持技能的 AI 工具后，用中文对话驱动就行：找客户、找联系人、写开发信、背调风控、报价寄样、跟单验货、老客户维护。判断和写作交给 AI；客户库、去重、查询记账、状态和日期由脚本负责；所有对外的信由你本人读过、改过、亲自发出。
 
 具体怎么用、每个技能会做什么、需要你做什么，见 [使用手册 USAGE.md](USAGE.md)。
 
